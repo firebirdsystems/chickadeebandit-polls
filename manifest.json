@@ -88,6 +88,15 @@
       "endpoint_writes_only": true
     }
   },
+  "delete_cascades": {
+    "polls": [
+      { "table": "poll_votes", "foreign_key": "poll_id" },
+      { "table": "votes", "foreign_key": "poll_id" },
+      { "table": "vote_receipts", "foreign_key": "poll_id" },
+      { "table": "poll_options", "foreign_key": "poll_id" },
+      { "table": "guest_votes", "foreign_key": "poll_id" }
+    ]
+  },
   "retention": {
     "polls": {
       "default": 730,
