@@ -375,6 +375,99 @@
           "expect": { "status": 200, "rowCount": 1, "rowsContain": [{ "member_id": "scn-voter" }] }
         }
       ]
+    },
+    {
+      "name": "a poll's anonymity and results date are fixed when it is made: nobody can unmask later votes or open the ballots early, and it can still be closed",
+      "members": {
+        "a": "adult",
+        "b": "adult"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_family_polls__polls (id, question, options_json, status, created_by, created_at, anonymous, results_at) VALUES ('fx', 'Q', '[]', 'open', ?, '2026-01-01T00:00:00Z', 1, '2999-01-01T00:00:00Z')",
+          "params": [
+            "{{a}}"
+          ]
+        },
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_family_polls__poll_votes (id, poll_id, member_id, option_id, created_at) VALUES ('fv', 'fx', ?, 'o1', '2026-01-02T00:00:00Z')",
+          "params": [
+            "{{a}}"
+          ]
+        },
+        {
+          "action": "db",
+          "as": "b",
+          "sql": "UPDATE app_family_polls__polls SET anonymous = 0 WHERE id = 'fx'",
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "action": "db",
+          "as": "b",
+          "sql": "UPDATE app_family_polls__polls SET results_at = '2020-01-01T00:00:00Z' WHERE id = 'fx'",
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "action": "db",
+          "as": "a",
+          "sql": "UPDATE app_family_polls__polls SET anonymous = 0, results_at = '2020-01-01T00:00:00Z' WHERE id = 'fx'",
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "action": "db",
+          "as": "b",
+          "sql": "SELECT id FROM app_family_polls__poll_votes WHERE poll_id = 'fx'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "b",
+          "sql": "SELECT anonymous, results_at FROM app_family_polls__polls WHERE id = 'fx'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "anonymous": 1,
+                "results_at": "2999-01-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "b",
+          "sql": "UPDATE app_family_polls__polls SET status = 'closed' WHERE id = 'fx'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "b",
+          "sql": "SELECT status FROM app_family_polls__polls WHERE id = 'fx'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "status": "closed"
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }
