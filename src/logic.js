@@ -68,25 +68,35 @@ export function turnoutLabel(count) {
 }
 
 /**
- * Choices that have no row in `poll_options` yet.
- *
- * The public form's choices are drawn from that table (manifest
- * `submit.fields[].values_from`), but a poll's choices are authored into the
- * `options_json` blob, and a migration cannot copy them across — it runs
- * outside the encryption codec, so the blob reads as ciphertext there. The app
- * therefore projects them itself, just before a poll is shared, and this says
- * what is still missing. Keyed on the option's own id, so it is idempotent: a
- * poll shared twice inserts nothing the second time, and every ballot already
- * cast keeps naming the same choice.
- *
- * `position` is the choice's index in the blob, so the public form offers them
- * in the order the author wrote them.
+ * The rows the public form offers for a poll: one per choice, carrying the SAME
+ * id the poll's blob gives it, so a guest ballot and a member ballot name the
+ * same choice. Written in the same batch as the poll and its lock row
+ * (`fixed_choices`): once the lock exists the table is frozen for that poll
+ * (manifest `poll_options.frozen_when`), so nobody can reword, remove or add a
+ * choice that guests would see. A poll without a lock (made before locks)
+ * never takes votes through a link.
  */
-export function missingOptionRows(options, existingIds) {
-  const have = existingIds instanceof Set ? existingIds : new Set(existingIds ?? []);
-  return options
-    .map((option, index) => ({ id: option.id, text: option.text, position: index }))
-    .filter(row => !have.has(row.id));
+export function optionRows(options) {
+  return (options ?? []).map((option, index) => ({ id: option.id, text: option.text, position: index }));
+}
+
+/**
+ * Whether a poll's form rows are exactly its choices: every choice once, with
+ * its own wording, offered (status open), and nothing else. A link that takes
+ * votes is made only when they are; otherwise guests could see one wording
+ * while their ballot counts for another.
+ */
+export function optionRowsMatch(options, rows) {
+  const list = options ?? [];
+  const found = rows ?? [];
+  if (list.length === 0 || found.length !== list.length) return false;
+  const byId = new Map(list.map(option => [option.id, option.text]));
+  const seen = new Set();
+  for (const row of found) {
+    if (!byId.has(row.id) || byId.get(row.id) !== row.text || row.status !== "open" || seen.has(row.id)) return false;
+    seen.add(row.id);
+  }
+  return true;
 }
 
 /**

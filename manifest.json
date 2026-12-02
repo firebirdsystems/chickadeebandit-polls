@@ -45,7 +45,13 @@
         "locked_values": ["closed"]
       },
       "column_write_acls": {
+        "id": { "writable_by": [], "actions": ["update"] },
+        "question": { "writable_by": [], "actions": ["update"] },
+        "options_json": { "writable_by": [], "actions": ["update"] },
+        "created_by": { "writable_by": ["owner"], "owner_column": "created_by" },
+        "created_at": { "writable_by": [], "actions": ["update"] },
         "anonymous": { "writable_by": [], "actions": ["update"] },
+        "closes_at": { "writable_by": [], "actions": ["update"] },
         "results_at": { "writable_by": [], "actions": ["update"] }
       }
     },
@@ -71,7 +77,21 @@
     },
     "poll_options": {
       "kind": "adult_writable",
-      "steward_writes_only": true
+      "steward_writes_only": true,
+      "frozen_when": {
+        "parent_table": "fixed_choices",
+        "fk_column": "poll_id",
+        "status_column": "created_at",
+        "locked_when_not_null": true
+      }
+    },
+    "fixed_choices": {
+      "kind": "adult_writable",
+      "steward_writes_only": true,
+      "frozen_when": {
+        "status_column": "created_at",
+        "locked_when_not_null": true
+      }
     },
     "guest_votes": {
       "kind": "sealed_until",
@@ -98,7 +118,8 @@
       { "table": "votes", "foreign_key": "poll_id" },
       { "table": "vote_receipts", "foreign_key": "poll_id" },
       { "table": "poll_options", "foreign_key": "poll_id" },
-      { "table": "guest_votes", "foreign_key": "poll_id" }
+      { "table": "guest_votes", "foreign_key": "poll_id" },
+      { "table": "fixed_choices", "foreign_key": "id" }
     ]
   },
   "retention": {
@@ -110,7 +131,8 @@
         { "table": "votes", "foreign_key": "poll_id" },
         { "table": "vote_receipts", "foreign_key": "poll_id" },
         { "table": "poll_options", "foreign_key": "poll_id" },
-        { "table": "guest_votes", "foreign_key": "poll_id" }
+        { "table": "guest_votes", "foreign_key": "poll_id" },
+        { "table": "fixed_choices", "foreign_key": "id" }
       ]
     }
   },

@@ -34,8 +34,9 @@ describe("manifest", () => {
     const retain = manifest.retention.polls;
     expect(retain.timestamp_column).toBe("created_at");
     expect(retain.dependent_tables.map(d => d.table).sort())
-      .toEqual(["guest_votes", "poll_options", "poll_votes", "vote_receipts", "votes"]);
-    expect(retain.dependent_tables.every(d => d.foreign_key === "poll_id")).toBe(true);
+      .toEqual(["fixed_choices", "guest_votes", "poll_options", "poll_votes", "vote_receipts", "votes"]);
+    // A poll's lock row is keyed by the poll's own id.
+    expect(retain.dependent_tables.every(d => d.foreign_key === (d.table === "fixed_choices" ? "id" : "poll_id"))).toBe(true);
   });
 
   it("seals votes until the poll closes and keeps writes endpoint-only", () => {
@@ -128,8 +129,46 @@ describe("manifest", () => {
   });
 
   it("lets only the poll's author project its choices for the public form", () => {
-    expect(manifest.row_policies.poll_options)
-      .toEqual({ kind: "adult_writable", steward_writes_only: true });
+    // Frozen once the poll's lock row exists: a row reworded, removed or added
+    // later would show guests choices other than the ones their ballots count
+    // for. Only the page checks that the rows match the poll's own choices (the
+    // hub can't compare encrypted text), so a steward writing a batch by hand
+    // could word a poll's rows differently before locking it.
+    expect(manifest.row_policies.poll_options).toEqual({
+      kind: "adult_writable",
+      steward_writes_only: true,
+      frozen_when: { parent_table: "fixed_choices", fk_column: "poll_id", status_column: "created_at", locked_when_not_null: true },
+    });
+    // A lock, once written, is frozen itself: nobody — the creator included —
+    // can delete or change it to unfreeze the choices.
+    expect(manifest.row_policies.fixed_choices).toEqual({
+      kind: "adult_writable",
+      steward_writes_only: true,
+      frozen_when: { status_column: "created_at", locked_when_not_null: true },
+    });
+    expect(manifest.delete_cascades.polls).toContainEqual({ table: "fixed_choices", foreign_key: "id" });
+    expect(manifest.retention.polls.dependent_tables).toContainEqual({ table: "fixed_choices", foreign_key: "id" });
+  });
+
+  it("fixes everything a vote was cast on: only status (closing) may change", () => {
+    // Another adult rewriting the question or the choices after people voted
+    // would change what their ballots mean; moving the deadline would cut a
+    // poll short or stretch it once the live tally looks right.
+    const acls = manifest.row_policies.polls.column_write_acls;
+    const locked = ["id", "question", "options_json", "created_at", "anonymous", "closes_at", "results_at"];
+    expect(Object.keys(acls).sort()).toEqual([...locked, "created_by"].sort());
+    for (const column of locked) expect(acls[column]).toEqual({ writable_by: [], actions: ["update"] });
+    // The creator is whoever inserts the poll, and nobody else can take it on.
+    // (The creator can hand it on: one ACL per column can't say "owner on
+    // insert, nobody on update", and passing on your own poll changes no vote.)
+    expect(acls.created_by).toEqual({ writable_by: ["owner"], owner_column: "created_by" });
+    expect(acls.status).toBeUndefined();
+  });
+
+  it("adds the fixed_choices lock table", () => {
+    const fixed = readFileSync(join(root, "migrations/007_fixed_choices.sql"), "utf8");
+    expect(fixed).toMatch(/CREATE TABLE IF NOT EXISTS app_family_polls__fixed_choices \(\s*id\s+TEXT NOT NULL,\s*created_at TEXT NOT NULL,\s*PRIMARY KEY \(id\)\s*\);/);
+    expect(fixed).not.toMatch(/choices_fixed_at|SET rowid/);
   });
 
   it("shares an open poll and collects votes against its own choices", () => {

@@ -7,7 +7,8 @@ import {
   spoiledVotes,
   countedVotes, searchableFields,
   turnoutLabel,
-  missingOptionRows,
+  optionRows,
+  optionRowsMatch,
   guestVoteLabel,
   deadlinePassed,
   pollEnded,
@@ -162,26 +163,35 @@ describe("searchableFields", () => {
   });
 });
 
-describe("projecting choices for the public form", () => {
-  it("returns every choice the options table does not have yet, in author order", () => {
-    expect(missingOptionRows(options, new Set())).toEqual([
+describe("the public form's choices", () => {
+  it("are one row per choice, in author order, under the poll's own ids", () => {
+    expect(optionRows(options)).toEqual([
       { id: "pizza", text: "Pizza", position: 0 },
       { id: "tacos", text: "Tacos", position: 1 },
       { id: "pasta", text: "Pasta", position: 2 },
     ]);
+    expect(optionRows(undefined)).toEqual([]);
   });
 
-  it("is idempotent — a poll shared twice inserts nothing the second time", () => {
-    // The ids come from the poll's own blob, so a re-run matches by identity
-    // rather than by text, and every ballot already cast keeps naming the same
-    // choice.
-    const all = new Set(["pizza", "tacos", "pasta"]);
-    expect(missingOptionRows(options, all)).toEqual([]);
+  const rows = optionRows(options).map(row => ({ id: row.id, text: row.text, status: "open" }));
+
+  it("match only when every choice is there once, worded as the poll words it, and offered", () => {
+    expect(optionRowsMatch(options, rows)).toBe(true);
+    expect(optionRowsMatch(options, [...rows].reverse())).toBe(true);
   });
 
-  it("fills in only the gap when a choice was added after the first share", () => {
-    expect(missingOptionRows(options, ["pizza", "pasta"]))
-      .toEqual([{ id: "tacos", text: "Tacos", position: 1 }]);
+  it("do not match when rows are missing (a poll made before they were written with it)", () => {
+    expect(optionRowsMatch(options, [])).toBe(false);
+    expect(optionRowsMatch(options, undefined)).toBe(false);
+    expect(optionRowsMatch(options, rows.slice(1))).toBe(false);
+    expect(optionRowsMatch([], [])).toBe(false);
+  });
+
+  it("do not match a reworded, extra, duplicated or withdrawn row", () => {
+    expect(optionRowsMatch(options, [{ ...rows[0], text: "Broccoli" }, rows[1], rows[2]])).toBe(false);
+    expect(optionRowsMatch(options, [...rows, { id: "extra", text: "Sushi", status: "open" }])).toBe(false);
+    expect(optionRowsMatch(options, [rows[0], rows[0], rows[2]])).toBe(false);
+    expect(optionRowsMatch(options, [{ ...rows[0], status: "retired" }, rows[1], rows[2]])).toBe(false);
   });
 });
 

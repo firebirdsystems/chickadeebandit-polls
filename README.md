@@ -50,9 +50,10 @@ writable link (the `sharing` capability), can vote without an account.
 
 The public form's choices come from `poll_options` via the hub's
 `values_from` select: a projection of the poll's own `options_json`, keyed on
-the same option ids, written by the app when a steward opens the share dialog.
-A migration cannot fill that table, because migrations run outside the
-encryption codec and would copy ciphertext.
+the same option ids. The app writes those rows in the same batch as the poll,
+together with the poll's lock in `fixed_choices`; once the lock exists nobody,
+the creator included, can reword, remove or add a choice. A poll without a lock
+(made before locks, or by an older page) only ever gets a question-only link.
 
 Guest ballots land in `guest_votes`, kept apart from member ballots: the
 external write path only sets the columns the manifest declares, so every other

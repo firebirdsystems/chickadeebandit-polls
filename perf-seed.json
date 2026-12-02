@@ -1636,6 +1636,27 @@
     "{{child2}}",
     "perf-poll-28-opt-2"
    ]
+  },
+  {
+   "sql": "INSERT INTO app_family_polls__fixed_choices (id, created_at) VALUES (?, ?)",
+   "params": [
+    "perf-poll-02",
+    "2026-01-01T00:00:00Z"
+   ]
+  },
+  {
+   "sql": "INSERT INTO app_family_polls__fixed_choices (id, created_at) VALUES (?, ?)",
+   "params": [
+    "perf-poll-07",
+    "2026-01-01T00:00:00Z"
+   ]
+  },
+  {
+   "sql": "INSERT INTO app_family_polls__fixed_choices (id, created_at) VALUES (?, ?)",
+   "params": [
+    "perf-poll-10",
+    "2026-01-01T00:00:00Z"
+   ]
   }
  ]
 }

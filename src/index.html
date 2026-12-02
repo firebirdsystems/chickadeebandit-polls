@@ -155,7 +155,7 @@
 
   <script type="module">
     import { esc, isAdult, hubConfirm, hubAlert, createShareHelper, searchMatch, activeShareLinks, glyph, chickadee } from "/hub-sdk.js";
-    import { parseOptions, selectedOptionId, voteCounts, winningOptionIds, spoiledVotes, countedVotes, searchableFields, turnoutLabel, missingOptionRows, guestVoteLabel, pollEnded, countdownLabel, countdownUrgent, closesAtFromChoice, deadlinePassed, sortOpenPolls, resultsReleased, resultsAtFor, shareFailureLine } from "./logic.js";
+    import { parseOptions, selectedOptionId, voteCounts, winningOptionIds, spoiledVotes, countedVotes, searchableFields, turnoutLabel, optionRows, optionRowsMatch, guestVoteLabel, pollEnded, countdownLabel, countdownUrgent, closesAtFromChoice, deadlinePassed, sortOpenPolls, resultsReleased, resultsAtFor, shareFailureLine } from "./logic.js";
 
     const DB = window.__DB_URL ?? "";
     const CONTEXT = window.__CONTEXT_URL ?? "";
@@ -219,6 +219,21 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sql, params }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body || typeof body !== "object" || body.error) {
+        throw new Error(body?.error ?? `Database request failed (${response.status})`);
+      }
+      return body;
+    }
+
+    // Several statements as one all-or-nothing batch.
+    async function dbBatch(statements) {
+      if (!DB) return { results: [] };
+      const response = await fetch(DB, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ statements }),
       });
       const body = await response.json().catch(() => null);
       if (!response.ok || !body || typeof body !== "object" || body.error) {
@@ -595,11 +610,11 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
       const countdownSentence = countdown && !isEnded ? `${countdown}. ` : "";
       const votesCounted = `${total} vote${total === 1 ? "" : "s"} counted.`;
       // Live copy says what live means for privacy: on an attributed poll each
-      // ballot shows with its voter as it lands; on an anonymous one only the
-      // count moves — though in a small household a count that ticks up as
-      // someone taps is its own kind of tell, so the copy says that too.
+      // ballot shows with its voter as it lands; on an anonymous one no voter
+      // is shown, but in a small household the bar that moves as someone taps
+      // says which choice they made, so the copy says that too.
       const livePrivacy = anonymous
-        ? "Votes are anonymous — only the count updates as each one lands."
+        ? "Votes are anonymous, but the results update as each one lands — someone watching can see which choice a new vote went to."
         : "Everyone can see how each member voted, as they vote.";
       // Time's up: voting is over by the hub's clock and the rows are open;
       // only an adult's close makes it final (and frozen).
@@ -693,27 +708,30 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
     }
 
     /**
-     * Project this poll's choices into `poll_options`, which is where the
-     * public form reads them from (manifest `submit.fields[].values_from`).
-     *
-     * The blob is still the authority — this only mirrors it, keyed on the
-     * option ids the blob already assigned, so it is safe to run every time the
-     * dialog opens and it brings polls created before share links existed along
-     * with it. Only a steward gets here, which is what the table's row policy
-     * allows anyway.
+     * Whether this poll can take votes through a link: "ok" when its lock
+     * (`fixed_choices`) exists and its rows in `poll_options` — what the public
+     * form offers (manifest `submit.fields[].values_from`) — are exactly its
+     * choices; "unlocked" for a poll made before locks (or by an older page),
+     * which never gets one; "mismatch" otherwise. Throws when they can't be read.
      */
-    async function ensureOptionRows(poll) {
-      const options = pollOptions(poll);
-      if (!options.length) return;
-      const existing = await db(
-        "SELECT id FROM app_family_polls__poll_options WHERE poll_id = ?", [poll.id]);
-      const missing = missingOptionRows(options, new Set((existing.rows ?? []).map(row => row.id)));
-      if (!missing.length) return;
-      const values = missing.map(() => "(?, ?, ?, ?, 'open')").join(", ");
-      await db(
-        `INSERT INTO app_family_polls__poll_options (id, poll_id, text, position, status) VALUES ${values}`,
-        missing.flatMap(row => [row.id, poll.id, row.text, row.position]),
-      );
+    async function checkOptionRows(poll) {
+      const [rows, lock] = await Promise.all([
+        db("SELECT id, text, status FROM app_family_polls__poll_options WHERE poll_id = ?", [poll.id]),
+        db("SELECT id FROM app_family_polls__fixed_choices WHERE id = ?", [poll.id]),
+      ]);
+      if ((lock.rows ?? []).length === 0) return "unlocked";
+      return optionRowsMatch(pollOptions(poll), rows.rows ?? []) ? "ok" : "mismatch";
+    }
+
+    // Why a new link on this poll can't take votes, or "" when it can.
+    function guestVotingBlockedLine(choices) {
+      if (choices === "ok") return "";
+      if (choices === "unlocked") {
+        return "A new link can’t take votes on this poll: it was made without its choices locked for guests. A poll made now can take them.";
+      }
+      return choices === "mismatch"
+        ? "A new link can’t take votes on this poll: the choices it would show don’t match the poll’s own."
+        : "Couldn’t check this poll’s choices, so a new link can’t take votes — open Share again to retry.";
     }
 
     async function openShareModal(pollId, { afterWrite = false } = {}) {
@@ -724,13 +742,14 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
         if (afterWrite) throw new Error("Share dialog not redrawn");
         return;
       }
+      // A choice mismatch only stops a new link from taking votes: links
+      // already out there stay listed, so they can still be revoked.
+      let choices;
       try {
-        await ensureOptionRows(poll);
+        choices = await checkOptionRows(poll);
       } catch (error) {
         console.error(error);
-        if (afterWrite) throw error;
-        hubAlert("Couldn’t prepare this poll for sharing — try again.");
-        return;
+        choices = "error";
       }
       const status = await share.listAll();
       // A refused list read comes back EMPTY (`limits: null`); after a write that must not draw as "none".
@@ -756,7 +775,15 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
       // Guest voting rides on the `sharing` capability. Without it a
       // link is read-only — the question and nothing else — so say that rather
       // than offering a checkbox the hub would refuse.
-      const sharingControls = shareEntitled ? `
+      const blocked = guestVotingBlockedLine(choices);
+      const sharingControls = shareEntitled && blocked ? `
+        <p class="tiny muted" style="margin-top:10px" data-testid="share-votes-blocked">${esc(blocked)}
+          A link can still show the question only.</p>
+        <div class="field">
+          <input id="share-password" type="text" class="tiny" autocomplete="off"
+                 placeholder="Optional password (min 6 characters)" style="margin-top:8px">
+        </div>
+      ` : shareEntitled ? `
         <div class="field">
           <label style="display:flex;align-items:center;gap:8px;font-weight:500">
             <input type="checkbox" id="share-writable" checked>
@@ -816,6 +843,19 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
       if (button) { button.disabled = true; button.textContent = "Creating…"; }
       let link;
       try {
+        // Checked again here, not only when the dialog opened: a link that
+        // takes votes must offer exactly the poll's choices.
+        if (writable) {
+          let choices;
+          try { choices = poll ? await checkOptionRows(poll) : "error"; }
+          catch (error) { console.error(error); choices = "error"; }
+          const blocked = guestVotingBlockedLine(choices);
+          if (blocked) {
+            if (button) { button.disabled = false; button.textContent = "Create link"; }
+            hubAlert(blocked);
+            return;
+          }
+        }
         link = await share.create("poll", pollId, {
           expiresInHours: hours, label: poll?.question, writable, password,
         });
@@ -1067,12 +1107,25 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
       const notify = modal.querySelector("#poll-notify").checked;
 
       try {
-        await db(
-          `INSERT INTO app_family_polls__polls
-             (id, question, options_json, status, created_by, created_at, anonymous, closes_at, results_at)
-           VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
-          [id, question, JSON.stringify(options), me.id, createdAt, anonymous, closesAt, resultsAt],
-        );
+        // The public form's choices, the poll and its lock in one batch: once
+        // the lock row exists the choice rows are frozen (see optionRows).
+        const rows = optionRows(options);
+        await dbBatch([
+          {
+            sql: `INSERT INTO app_family_polls__poll_options (id, poll_id, text, position, status) VALUES ${rows.map(() => "(?, ?, ?, ?, 'open')").join(", ")}`,
+            params: rows.flatMap(row => [row.id, id, row.text, row.position]),
+          },
+          {
+            sql: `INSERT INTO app_family_polls__polls
+               (id, question, options_json, status, created_by, created_at, anonymous, closes_at, results_at)
+             VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
+            params: [id, question, JSON.stringify(options), me.id, createdAt, anonymous, closesAt, resultsAt],
+          },
+          {
+            sql: "INSERT INTO app_family_polls__fixed_choices (id, created_at) VALUES (?, ?)",
+            params: [id, createdAt],
+          },
+        ]);
         polls.unshift({
           id,
           question,
