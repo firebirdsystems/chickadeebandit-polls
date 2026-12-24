@@ -493,6 +493,86 @@
           "text": "Discarded Draft"
         }
       ]
+    },
+    {
+      "name": "an old closed poll keeps its result once newer polls have filled the shared ballot read",
+      "members": {
+        "viewer": "adult"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_family_polls__polls (id, question, options_json, status, created_by, created_at, anonymous) VALUES ('ui-old', ?, ?, 'closed', ?, datetime('now','-30 days'), 1)",
+          "params": [
+            "Old dinner poll",
+            "[{\"id\":\"pizza\",\"text\":\"Pizza\"},{\"id\":\"tacos\",\"text\":\"Tacos\"}]",
+            "{{viewer}}"
+          ]
+        },
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_family_polls__polls (id, question, options_json, status, created_by, created_at, anonymous) VALUES ('ui-new', ?, ?, 'closed', ?, datetime('now','-1 days'), 1)",
+          "params": [
+            "Newest dinner poll",
+            "[{\"id\":\"pizza\",\"text\":\"Pizza\"},{\"id\":\"tacos\",\"text\":\"Tacos\"}]",
+            "{{viewer}}"
+          ]
+        },
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_family_polls__poll_votes (id, poll_id, member_id, option_id, created_at) VALUES ('old-1', 'ui-old', NULL, 'tacos', datetime('now','-30 days')), ('old-2', 'ui-old', NULL, 'tacos', datetime('now','-30 days')), ('old-3', 'ui-old', NULL, 'pizza', datetime('now','-30 days'))"
+        },
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_family_polls__poll_votes (id, poll_id, member_id, option_id, created_at) SELECT 'new-' || a.value || '-' || b.value, CASE a.value WHEN 0 THEN 'ui-new' ELSE 'ui-other-' || a.value END, NULL, 'pizza', datetime('now','-1 day') FROM json_each(?) AS a, json_each(?) AS b",
+          "params": [
+            "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]",
+            "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]"
+          ]
+        },
+        {
+          "action": "open",
+          "as": "viewer"
+        },
+        {
+          "action": "expectVisible",
+          "as": "viewer",
+          "selector": "[data-open-poll=\"ui-old\"]"
+        },
+        {
+          "action": "click",
+          "as": "viewer",
+          "selector": "[data-open-poll=\"ui-old\"]"
+        },
+        {
+          "action": "expectText",
+          "as": "viewer",
+          "selector": "[data-testid=\"poll-detail\"] [data-option-id=\"tacos\"] [data-testid=\"option-count\"]",
+          "text": "2"
+        },
+        {
+          "action": "expectText",
+          "as": "viewer",
+          "selector": "[data-testid=\"poll-detail\"] [data-option-id=\"pizza\"] [data-testid=\"option-count\"]",
+          "text": "1"
+        },
+        {
+          "action": "click",
+          "as": "viewer",
+          "selector": "#back"
+        },
+        {
+          "action": "click",
+          "as": "viewer",
+          "selector": "[data-open-poll=\"ui-new\"]"
+        },
+        {
+          "action": "expectText",
+          "as": "viewer",
+          "selector": "[data-testid=\"poll-detail\"] [data-option-id=\"pizza\"] [data-testid=\"option-count\"]",
+          "text": "50"
+        }
+      ]
     }
   ]
 }

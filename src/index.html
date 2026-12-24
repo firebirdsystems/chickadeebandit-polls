@@ -188,6 +188,7 @@
     let polls = [];
 let searchQ = "";       // in-app search (see logic.js searchableFields)
     let votes = [];
+    let votesCapped = false;   // the shared ballot read was full: older ballots are missing
     let guestVotes = [];       // ballots cast through a share link; sealed like the rest
     let myReceipts = new Set();
     let turnout = new Map();   // poll id -> voters so far; absent means unknown
@@ -284,7 +285,7 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
       // load, and the votes query grows with polls × members.
       const [pollResult, voteResult, receiptResult, guestResult] = await Promise.all([
         db(`SELECT * FROM app_family_polls__polls ORDER BY created_at DESC LIMIT ${POLL_LIMIT}`),
-        db(`SELECT poll_id, member_id, option_id, created_at FROM app_family_polls__poll_votes ORDER BY created_at LIMIT ${VOTE_LIMIT}`),
+        db(`SELECT poll_id, member_id, option_id, created_at FROM app_family_polls__poll_votes ORDER BY created_at DESC LIMIT ${VOTE_LIMIT}`),
         // Own receipts only (the policy is owner_only, adults_bypass:false).
         // This is how "have I voted?" is answered on an anonymous poll, where
         // the ballot carries no member id to recognise.
@@ -295,10 +296,37 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
         db(`SELECT poll_id, option_id FROM app_family_polls__guest_votes ORDER BY created_at LIMIT ${GUEST_VOTE_LIMIT}`),
       ]);
       polls = pollResult.rows ?? [];
-      votes = voteResult.rows ?? [];
+      // Newest first, so it is old polls' ballots a full read leaves out; put
+      // back in the order they were cast. An older poll reads its own when it
+      // is opened (loadOpenPoll).
+      votes = (voteResult.rows ?? []).reverse();
+      votesCapped = votes.length >= VOTE_LIMIT;
       guestVotes = guestResult.rows ?? [];
       myReceipts = new Set((receiptResult.rows ?? []).map(row => row.poll_id));
-      await loadTurnout();
+      await Promise.all([loadTurnout(), loadOpenPoll()]);
+    }
+
+    /**
+     * The open poll's own ballots, when the shared read was cut short and may
+     * have left some out: a closed poll must never show missing or zero votes.
+     */
+    async function loadOpenPoll() {
+      const poll = polls.find(item => item.id === selectedPollId);
+      if (poll && votesCapped && released(poll)) await refreshBallots(poll.id);
+    }
+
+    /** Open a poll, or go back to the list when it is not there. */
+    async function openPoll(id) {
+      selectedPollId = polls.some(poll => poll.id === id) ? id : null;
+      errorMessage = "";
+      try { await loadOpenPoll(); } catch (error) {
+        console.error(error);
+        // Not its result: say nothing rather than show a count known to be short.
+        if (selectedPollId === id) selectedPollId = null;
+        errorMessage = "Couldn’t load that poll — try again.";
+      }
+      render();
+      if (selectedPollId) await ensureTurnout(selectedPollId);
     }
 
     /**
@@ -608,13 +636,7 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
         render();
       });
       document.querySelectorAll("[data-open-poll]").forEach(element => {
-        element.addEventListener("click", () => {
-          const id = element.dataset.openPoll;
-          selectedPollId = polls.some(poll => poll.id === id) ? id : null;
-          errorMessage = "";
-          render();
-          if (selectedPollId) ensureTurnout(selectedPollId);
-        });
+        element.addEventListener("click", () => openPoll(element.dataset.openPoll));
       });
       document.querySelectorAll("[data-vote-option]").forEach(element => {
         element.addEventListener("click", () => submitVote(Number(element.dataset.voteOption)));
@@ -1125,9 +1147,7 @@ let searchQ = "";       // in-app search (see logic.js searchableFields)
         countdownTimer ??= setInterval(tickCountdowns, COUNTDOWN_TICK_MS);
         const deepLink = new URLSearchParams(location.search).get("pollId");
         if (deepLink && polls.some(poll => poll.id === deepLink)) {
-          selectedPollId = deepLink;
-          render();
-          await ensureTurnout(deepLink);
+          await openPoll(deepLink);
         }
       } catch (error) {
         console.error(error);
